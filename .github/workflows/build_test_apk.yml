@@ -1,0 +1,78 @@
+name: Build NextStop test APK
+
+# Builds a test APK of the Flutter app with its own app ID
+# (xyz.jsdevexperiment.nextstop.dev, named "NextStop Dev"), so it installs
+# beside the Play Store version. Download it from the run's Artifacts.
+
+on:
+  push:
+    branches:
+      - 'redesign/**'
+    paths:
+      - 'nextstop_flutter/**'
+      - '.github/workflows/build_test_apk.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: test-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: nextstop_flutter
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.3
+          cache: true
+
+      # Keep the same debug signing key between runs, so a new test build
+      # installs over the last one without uninstalling first.
+      - name: Restore debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: nextstop-dev-debug-keystore-v1
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Run tests
+        run: flutter test
+
+      - name: Build test APK
+        env:
+          ORG_GRADLE_PROJECT_nextstopDevBuild: 'true'
+        run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Name the APK
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/nextstop-dev-${{ github.run_number }}-${SHORT_SHA}.apk"
+          ls -lh dist
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nextstop-dev-apk
+          path: nextstop_flutter/dist/*.apk
+          retention-days: 14
+          if-no-files-found: error
