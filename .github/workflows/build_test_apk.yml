@@ -36,11 +36,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # 3.44 is the newest stable Flutter that still builds with this
+      # project's Gradle 8.12 and Android Gradle Plugin 8.9 (3.50 needs
+      # Gradle 9), and the oldest that the maplibre_gl map package accepts.
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.3
+          flutter-version: 3.44.9
           cache: true
 
       # Keep the same debug signing key between runs, so a new test build
