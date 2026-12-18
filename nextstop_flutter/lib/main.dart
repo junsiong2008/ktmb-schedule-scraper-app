@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import 'providers/schedule_provider.dart';
 import 'providers/theme_provider.dart';
-import 'screens/home_screen.dart';
 import 'screens/live_map_screen.dart';
+import 'screens/shell.dart';
 import 'screens/trip_tracker_screen.dart';
+import 'services/live_trains.dart';
 import 'theme/app_theme.dart';
 
 void main() {
@@ -20,6 +22,7 @@ class NextStopApp extends StatelessWidget {
       providers: [
         ChangeNotifierProvider(create: (_) => ScheduleProvider()),
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
+        ChangeNotifierProvider(create: (_) => LiveTrains()),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) => MaterialApp(
@@ -28,10 +31,17 @@ class NextStopApp extends StatelessWidget {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: themeProvider.themeMode,
+          themeAnimationDuration: const Duration(milliseconds: 350),
           initialRoute: '/',
           routes: {
-            '/': (context) => const HomeScreen(),
-            '/live': (context) => const LiveMapScreen(),
+            '/': (context) => const Shell(),
+            '/live': (context) {
+              final args = ModalRoute.of(context)!.settings.arguments;
+              return LiveMapScreen(
+                focusTripId: args is String ? args : null,
+                standalone: true,
+              );
+            },
             '/trip_tracker': (context) {
               final args = ModalRoute.of(context)!.settings.arguments;
               if (args is Map) {

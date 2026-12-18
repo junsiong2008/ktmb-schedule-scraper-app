@@ -73,6 +73,104 @@ class ScheduleProvider extends ChangeNotifier {
   List<RecentSearch> get filteredRecentSearches =>
       _recentSearches.where((s) => s.serviceType == _serviceType).toList();
 
+  // Saved (starred) journeys, shown on the Saved tab
+  List<RecentSearch> _savedRoutes = [];
+  List<RecentSearch> get savedRoutes => _savedRoutes;
+
+  /// Current time in Malaysia, whatever the phone's own time zone is.
+  static DateTime nowMy() =>
+      DateTime.now().toUtc().add(const Duration(hours: 8));
+
+  TrainRoute? get selectedRoute =>
+      _availableRoutes.where((r) => r.routeId == _selectedRouteId).firstOrNull;
+
+  String stationName(String id) =>
+      _stations.where((s) => s.stationId == id).firstOrNull?.stationName ??
+      _recentSearches
+          .expand(
+            (r) => [
+              if (r.originId == id) r.originName,
+              if (r.destinationId == id) r.destinationName,
+            ],
+          )
+          .firstOrNull ??
+      _savedRoutes
+          .expand(
+            (r) => [
+              if (r.originId == id) r.originName,
+              if (r.destinationId == id) r.destinationName,
+            ],
+          )
+          .firstOrNull ??
+      '';
+
+  bool get isCurrentSaved => _savedRoutes.any(
+    (r) =>
+        r.originId == _originId &&
+        r.destinationId == _destinationId &&
+        r.serviceType == _serviceType,
+  );
+
+  void toggleSavedCurrent() {
+    if (_originId.isEmpty || _destinationId.isEmpty) return;
+    if (isCurrentSaved) {
+      _savedRoutes.removeWhere(
+        (r) =>
+            r.originId == _originId &&
+            r.destinationId == _destinationId &&
+            r.serviceType == _serviceType,
+      );
+    } else {
+      _savedRoutes.insert(
+        0,
+        RecentSearch(
+          id: '$_originId-$_destinationId-$_serviceType',
+          originId: _originId,
+          destinationId: _destinationId,
+          originName: stationName(_originId),
+          destinationName: stationName(_destinationId),
+          serviceType: _serviceType,
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }
+    notifyListeners();
+    _saveSavedRoutes();
+  }
+
+  void removeSaved(RecentSearch item) {
+    _savedRoutes.removeWhere((r) => r.id == item.id);
+    notifyListeners();
+    _saveSavedRoutes();
+  }
+
+  Future<void> _loadSavedRoutes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString('ktmb_saved_routes');
+      if (saved != null) {
+        final List<dynamic> data = json.decode(saved);
+        _savedRoutes = data
+            .map((e) => RecentSearch.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (e) {
+      debugPrint('Failed to load saved routes: $e');
+    }
+  }
+
+  Future<void> _saveSavedRoutes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'ktmb_saved_routes',
+        json.encode(_savedRoutes.map((e) => e.toJson()).toList()),
+      );
+    } catch (e) {
+      debugPrint('Failed to save saved routes: $e');
+    }
+  }
+
   // Initialization
   Future<void> _init() async {
     // Set today's date (UTC+8 for Malaysia)
@@ -83,8 +181,10 @@ class ScheduleProvider extends ChangeNotifier {
     _time =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
-    // Load recent searches
+    // Load recent searches and saved journeys
     await _loadRecentSearches();
+    await _loadSavedRoutes();
+    notifyListeners();
 
     // Load routes
     try {
