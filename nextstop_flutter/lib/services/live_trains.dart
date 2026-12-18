@@ -108,6 +108,37 @@ class TrainView {
     }
     return (next: next, at: at, previous: previous);
   }
+
+  /// The last station in the direction of travel, or null when the line or
+  /// the direction isn't known.
+  RouteStation? get towards {
+    final l = line;
+    if (l == null || l.stationKm.isEmpty || direction == 0) return null;
+    var best = 0;
+    for (var i = 1; i < l.stationKm.length; i++) {
+      final better = direction > 0
+          ? l.stationKm[i] > l.stationKm[best]
+          : l.stationKm[i] < l.stationKm[best];
+      if (better) best = i;
+    }
+    return l.shape.stations[best];
+  }
+
+  /// Whole minutes to the next station at the current speed, or null when
+  /// the train is standing or its speed isn't known yet.
+  int? get minutesToNext {
+    final l = line;
+    final d = alongKm;
+    final v = speedKmh;
+    final next = stops.next;
+    if (l == null || d == null || v == null || v < 5 || next == null) {
+      return null;
+    }
+    final i = l.shape.stations.indexOf(next);
+    if (i < 0) return null;
+    final km = (l.stationKm[i] - d).abs();
+    return math.max(1, (km / v * 60).round());
+  }
 }
 
 class _Fix {

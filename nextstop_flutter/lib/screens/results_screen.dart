@@ -37,18 +37,24 @@ class _ResultsScreenState extends State<ResultsScreen> {
 
   void _track(ScheduleProvider p, TripSearchResult trip) {
     final live = p.getLiveTripId(trip.tripId);
-    if (live == null) return;
+    if (live == null) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              'Train ${trip.tripId} isn’t on the live feed yet. '
+              'It shows up once it starts its run.',
+            ),
+          ),
+        );
+      return;
+    }
     Navigator.pushNamed(
       context,
       '/trip_tracker',
       arguments: {'tripId': live, 'gtfsRouteId': trip.gtfsRouteId},
     );
-  }
-
-  void _map(ScheduleProvider p, TripSearchResult trip) {
-    final live = p.getLiveTripId(trip.tripId);
-    if (live == null) return;
-    Navigator.pushNamed(context, '/live', arguments: live);
   }
 
   @override
@@ -120,7 +126,6 @@ class _ResultsScreenState extends State<ResultsScreen> {
             dayText: dayLabel(p.date, p.todayStr),
             live: p.getLiveTripId(next.tripId) != null,
             onTrack: () => _track(p, next),
-            onMap: () => _map(p, next),
           )
         else
           const EmptyState(
@@ -130,17 +135,35 @@ class _ResultsScreenState extends State<ResultsScreen> {
           ),
         if (later.isNotEmpty) ...[
           const SizedBox(height: 26),
-          Text('LATER', style: AppTheme.overline(context)),
-          const SizedBox(height: 10),
-          for (final t in later)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _TripRow(
-                trip: t,
-                live: p.getLiveTripId(t.tripId) != null,
-                onTap: () => _track(p, t),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  !isToday
+                      ? 'Later'
+                      : _now.hour >= 18
+                      ? 'Later tonight'
+                      : 'Later today',
+                  style: AppTheme.display(context, size: 17),
+                ),
               ),
-            ),
+              Text(
+                later.length == 1
+                    ? '1 more train'
+                    : '${later.length} more trains',
+                style: AppTheme.body(context, size: 13, color: ns.muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          _TripGroup(
+            trips: later,
+            now: _now,
+            isToday: isToday,
+            markLast: true,
+            isLive: (t) => p.getLiveTripId(t.tripId) != null,
+            onTap: (t) => _track(p, t),
+          ),
         ],
         if (earlier.isNotEmpty) ...[
           const SizedBox(height: 16),
@@ -166,21 +189,19 @@ class _ResultsScreenState extends State<ResultsScreen> {
             curve: Motion.curve,
             alignment: Alignment.topCenter,
             child: _showEarlier
-                ? Column(
-                    children: [
-                      for (final t in earlier.reversed)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: Opacity(
-                            opacity: 0.55,
-                            child: _TripRow(
-                              trip: t,
-                              live: p.getLiveTripId(t.tripId) != null,
-                              onTap: () => _track(p, t),
-                            ),
-                          ),
-                        ),
-                    ],
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Opacity(
+                      opacity: 0.55,
+                      child: _TripGroup(
+                        trips: earlier.reversed.toList(),
+                        now: _now,
+                        isToday: false,
+                        markLast: false,
+                        isLive: (t) => p.getLiveTripId(t.tripId) != null,
+                        onTap: (t) => _track(p, t),
+                      ),
+                    ),
                   )
                 : const SizedBox(width: double.infinity),
           ),
@@ -237,7 +258,29 @@ class _ResultsScreenState extends State<ResultsScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 4),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: OutlinedButton(
+              onPressed: () => Navigator.pop(context),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 40),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                foregroundColor: ns.muted,
+                side: BorderSide(color: ns.borderStrong),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: Text(
+                'Edit',
+                style: AppTheme.body(
+                  context,
+                  size: 13,
+                  weight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
         ],
       ),
       body: AnimatedSwitcher(
@@ -258,7 +301,6 @@ class _NextTrainCard extends StatelessWidget {
   final String dayText;
   final bool live;
   final VoidCallback onTrack;
-  final VoidCallback onMap;
 
   const _NextTrainCard({
     required this.trip,
@@ -267,37 +309,85 @@ class _NextTrainCard extends StatelessWidget {
     required this.dayText,
     required this.live,
     required this.onTrack,
-    required this.onMap,
   });
 
-  /// "in 12 min" style countdown for today's train.
-  String _countdown() {
+  /// Whole minutes until the train leaves, rounded up; null if unknown.
+  int? _minutesLeft() {
     final dep = minutesOf(trip.departureTime);
-    if (dep == null) return '';
+    if (dep == null) return null;
     final secsLeft =
         dep * 60 - (now.hour * 3600 + now.minute * 60 + now.second);
-    if (secsLeft <= 0) return 'Now';
-    final m = (secsLeft / 60).ceil();
-    if (m < 60) return '$m min';
-    return '${m ~/ 60}h ${(m % 60).toString().padLeft(2, '0')}m';
+    return (secsLeft / 60).ceil();
   }
 
   @override
   Widget build(BuildContext context) {
     final ns = context.ns;
     final color = LineColors.forName(trip.routeLongName);
+    final mins = isToday ? _minutesLeft() : null;
+    final big = AppTheme.display(context, size: 20);
+
+    Widget countdown;
+    if (!isToday || mins == null) {
+      countdown = Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Leaves',
+              style: AppTheme.body(context, size: 15, color: ns.muted),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              isToday ? hhmm(trip.departureTime) : dayText,
+              style: AppTheme.display(context, size: 40, color: ns.signal),
+            ),
+          ),
+        ],
+      );
+    } else if (mins <= 0) {
+      countdown = Text(
+        'Leaving now',
+        style: AppTheme.display(context, size: 40, color: ns.signal),
+      );
+    } else {
+      final parts = <Widget>[];
+      if (mins >= 100) {
+        parts
+          ..add(_DigitTiles(value: '${mins ~/ 60}'))
+          ..add(_Unit('h'))
+          ..add(const SizedBox(width: 6))
+          ..add(_DigitTiles(value: (mins % 60).toString().padLeft(2, '0')))
+          ..add(_Unit('min'));
+      } else {
+        parts
+          ..add(_DigitTiles(value: mins.toString().padLeft(2, '0')))
+          ..add(_Unit('min'));
+      }
+      countdown = Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'Leaves in',
+              style: AppTheme.body(context, size: 15, color: ns.muted),
+            ),
+          ),
+          const SizedBox(width: 10),
+          ...parts,
+        ],
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
+        color: ns.surface,
         borderRadius: BorderRadius.circular(26),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(color.withValues(alpha: 0.16), ns.surface),
-            ns.surface,
-          ],
-        ),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        border: Border.all(color: ns.borderStrong),
       ),
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -305,40 +395,40 @@ class _NextTrainCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text('NEXT TRAIN', style: AppTheme.overline(context)),
+              Text('NEXT TRAIN · ', style: AppTheme.overline(context)),
+              Hero(
+                tag: 'train-${trip.tripId}',
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Text(trip.tripId, style: AppTheme.overline(context)),
+                ),
+              ),
               const Spacer(),
               if (live) const LiveBadge(),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 16),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: countdown,
+          ),
+          const SizedBox(height: 16),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text(
-                hhmm(trip.departureTime),
-                style: AppTheme.display(context, size: 52),
-              ),
+              Text(hhmm(trip.departureTime), style: big),
               const SizedBox(width: 12),
+              Expanded(child: _Dashes(color: color)),
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: isToday
-                    ? FlipText(
-                        _countdown(),
-                        style: AppTheme.display(
-                          context,
-                          size: 20,
-                          color: ns.signal,
-                        ),
-                      )
-                    : Text(
-                        dayText,
-                        style: AppTheme.display(
-                          context,
-                          size: 18,
-                          color: ns.signal,
-                        ),
-                      ),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  durationLabel(trip.departureTime, trip.arrivalTime),
+                  style: AppTheme.body(context, size: 13, color: ns.muted),
+                ),
               ),
+              Expanded(child: _Dashes(color: color)),
+              const SizedBox(width: 12),
+              Text(hhmm(trip.arrivalTime), style: big),
             ],
           ),
           const SizedBox(height: 10),
@@ -351,176 +441,205 @@ class _NextTrainCard extends StatelessWidget {
                   'To ${titleCase(trip.tripHeadsign)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTheme.body(context, weight: FontWeight.w600),
+                  style: AppTheme.body(context, size: 13, color: ns.muted),
                 ),
-              ),
-              Hero(
-                tag: 'train-${trip.tripId}',
-                child: _TrainNumber(number: trip.tripId),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              _Fact(label: 'ARRIVES', value: hhmm(trip.arrivalTime)),
-              const SizedBox(width: 24),
-              _Fact(
-                label: 'TAKES',
-                value: durationLabel(trip.departureTime, trip.arrivalTime),
-              ),
-            ],
+          const SizedBox(height: 16),
+          SignalButton(
+            label: 'Track this train',
+            icon: Icons.arrow_forward_rounded,
+            onPressed: onTrack,
           ),
-          if (live) ...[
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Expanded(
-                  child: SignalButton(
-                    label: 'Track live',
-                    icon: Icons.near_me_rounded,
-                    onPressed: onTrack,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Pressable(
-                  onTap: onMap,
-                  semanticLabel: 'Show on map',
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: ns.surface2,
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: ns.borderStrong),
-                    ),
-                    child: Icon(Icons.map_rounded, color: ns.text),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ],
       ),
     );
   }
 }
 
-class _Fact extends StatelessWidget {
-  final String label;
+/// Big amber flip tiles, one per digit.
+class _DigitTiles extends StatelessWidget {
   final String value;
-  const _Fact({required this.label, required this.value});
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(label, style: AppTheme.overline(context)),
-        const SizedBox(height: 2),
-        Text(value, style: AppTheme.display(context, size: 18)),
-      ],
-    );
-  }
-}
-
-class _TrainNumber extends StatelessWidget {
-  final String number;
-  const _TrainNumber({required this.number});
+  const _DigitTiles({required this.value});
 
   @override
   Widget build(BuildContext context) {
     final ns = context.ns;
-    return Material(
-      type: MaterialType.transparency,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: ns.surface2,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Text(
-          number,
-          style: AppTheme.display(context, size: 13, color: ns.muted),
-        ),
+    return Semantics(
+      label: value,
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < value.length; i++)
+            Container(
+              width: 50,
+              height: 66,
+              margin: EdgeInsets.only(left: i == 0 ? 0 : 4),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: ns.ground,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: FlipText(
+                value[i],
+                style: AppTheme.display(
+                  context,
+                  size: 46,
+                  color: ns.signal,
+                  weight: FontWeight.w700,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
-class _TripRow extends StatelessWidget {
-  final TripSearchResult trip;
-  final bool live;
-  final VoidCallback onTap;
+class _Unit extends StatelessWidget {
+  final String text;
+  const _Unit(this.text);
 
-  const _TripRow({required this.trip, required this.live, required this.onTap});
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 6, bottom: 10),
+    child: Text(text, style: AppTheme.display(context, size: 22)),
+  );
+}
+
+/// A dashed line in the train's line colour, between the two times.
+class _Dashes extends StatelessWidget {
+  final Color color;
+  const _Dashes({required this.color});
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: const Size(double.infinity, 2),
+    painter: _DashPainter(color),
+  );
+}
+
+class _DashPainter extends CustomPainter {
+  final Color color;
+  _DashPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2;
+    final y = size.height / 2;
+    for (double x = 0; x < size.width; x += 10) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset((x + 6).clamp(0, size.width), y),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashPainter old) => old.color != color;
+}
+
+/// Later trains as one grouped card, a row each.
+class _TripGroup extends StatelessWidget {
+  final List<TripSearchResult> trips;
+  final DateTime now;
+  final bool isToday;
+  final bool markLast;
+  final bool Function(TripSearchResult) isLive;
+  final void Function(TripSearchResult) onTap;
+
+  const _TripGroup({
+    required this.trips,
+    required this.now,
+    required this.isToday,
+    required this.markLast,
+    required this.isLive,
+    required this.onTap,
+  });
+
+  String? _leavesIn(TripSearchResult t) {
+    if (!isToday) return null;
+    final dep = minutesOf(t.departureTime);
+    if (dep == null) return null;
+    final m = dep - (now.hour * 60 + now.minute);
+    if (m <= 0) return 'now';
+    if (m < 60) return 'in $m min';
+    return 'in ${m ~/ 60} h ${m % 60} min';
+  }
 
   @override
   Widget build(BuildContext context) {
     final ns = context.ns;
-    final color = LineColors.forName(trip.routeLongName);
+    return Container(
+      decoration: BoxDecoration(
+        color: ns.surface,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: ns.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          for (var i = 0; i < trips.length; i++) ...[
+            if (i > 0) Divider(height: 1, thickness: 1, color: ns.surface2),
+            _row(context, trips[i], last: markLast && i == trips.length - 1),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, TripSearchResult t, {required bool last}) {
+    final ns = context.ns;
+    final live = isLive(t);
+    final trailing = last ? 'last train' : _leavesIn(t);
     return Pressable(
-      onTap: live ? onTap : null,
+      onTap: () => onTap(t),
       semanticLabel:
-          'Train ${trip.tripId}, leaves ${hhmm(trip.departureTime)}, arrives ${hhmm(trip.arrivalTime)}',
-      child: Panel(
-        padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+          'Train ${t.tripId}, leaves ${hhmm(t.departureTime)}, arrives ${hhmm(t.arrivalTime)}',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           children: [
-            Container(
-              width: 4,
-              height: 40,
-              decoration: BoxDecoration(
-                color: color,
-                borderRadius: BorderRadius.circular(4),
+            SizedBox(
+              width: 76,
+              child: Text(
+                hhmm(t.departureTime),
+                style: AppTheme.display(context, size: 20),
               ),
             ),
-            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        hhmm(trip.departureTime),
-                        style: AppTheme.display(context, size: 20),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Icon(
-                          Icons.arrow_forward_rounded,
-                          size: 14,
-                          color: ns.label,
-                        ),
-                      ),
-                      Text(
-                        hhmm(trip.arrivalTime),
-                        style: AppTheme.display(
-                          context,
-                          size: 20,
-                          weight: FontWeight.w500,
-                          color: ns.muted,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
                   Text(
-                    '${durationLabel(trip.departureTime, trip.arrivalTime)} · '
-                    'Train ${trip.tripId} · to ${titleCase(trip.tripHeadsign)}',
+                    'Arrives ${hhmm(t.arrivalTime)}',
+                    style: AppTheme.body(
+                      context,
+                      size: 15,
+                      weight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${durationLabel(t.departureTime, t.arrivalTime)} · Train ${t.tripId}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTheme.body(context, size: 12, color: ns.label),
+                    style: AppTheme.body(context, size: 13, color: ns.muted),
                   ),
                 ],
               ),
             ),
-            if (live) ...[
-              const LiveBadge(),
-              const SizedBox(width: 2),
-              Icon(Icons.chevron_right_rounded, color: ns.label),
-            ],
+            if (live) ...[const LiveBadge(), const SizedBox(width: 8)],
+            if (trailing != null)
+              Text(
+                trailing,
+                style: AppTheme.body(context, size: 13, color: ns.label),
+              ),
           ],
         ),
       ),
