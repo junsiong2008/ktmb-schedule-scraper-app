@@ -34,7 +34,7 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       # 3.44 is the newest stable Flutter that still builds with this
       # project's Gradle 8.12 and Android Gradle Plugin 8.9 (3.50 needs
