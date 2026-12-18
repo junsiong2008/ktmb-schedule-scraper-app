@@ -94,6 +94,7 @@ class _LiveMapScreenState extends State<LiveMapScreen>
   @override
   void dispose() {
     _ticker?.dispose();
+    _map?.onFeatureTapped.remove(_onFeatureTapped);
     _live.removeListener(_onLiveChanged);
     if (_acquired) _live.release();
     super.dispose();
@@ -487,7 +488,8 @@ class _LiveMapScreenState extends State<LiveMapScreen>
             : LineColors.toHex(LineColors.fallback);
         features.add({
           'type': 'Feature',
-          'id': i,
+          // The trip id, so a tap on the train hands it straight back.
+          'id': v.tripId,
           'properties': {
             'tripId': v.tripId,
             'label': v.trainNumber,
@@ -539,41 +541,43 @@ class _LiveMapScreenState extends State<LiveMapScreen>
 
   // ---------------------------------------------------------------- input
 
+  /// A tap on a train dot or its label. The map plugin reports taps on
+  /// interactive layers here and does not call onMapClick for them.
+  void _onFeatureTapped(
+    math.Point<double> point,
+    LatLng coordinates,
+    String id,
+    String layerId,
+    Annotation? annotation,
+  ) {
+    if (layerId != 'ns-train-dot' && layerId != 'ns-train-label') return;
+    _selectTrain(id.isEmpty ? null : id);
+  }
+
+  /// A tap anywhere else on the map clears the selection.
   Future<void> _onMapClick(math.Point<double> point, LatLng _) async {
+    if (_selected == null) return;
+    await _selectTrain(null);
+  }
+
+  Future<void> _selectTrain(String? trip) async {
     final map = _map;
-    if (map == null) return;
+    if (map == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _selected = trip;
+      _follow = false;
+    });
+    if (trip == null) return;
+    final v = _live.viewOf(trip, DateTime.now());
+    if (v == null) return;
     try {
-      final hits = await map.queryRenderedFeatures(point, [
-        'ns-train-dot',
-        'ns-train-label',
-      ], null);
-      String? trip;
-      for (final h in hits) {
-        if (h is Map) {
-          final props = h['properties'];
-          if (props is Map && props['tripId'] is String) {
-            trip = props['tripId'] as String;
-            break;
-          }
-        }
-      }
-      if (!mounted) return;
-      HapticFeedback.selectionClick();
-      setState(() {
-        _selected = trip;
-        _follow = false;
-      });
-      if (trip != null) {
-        final v = _live.viewOf(trip, DateTime.now());
-        if (v != null) {
-          await map.animateCamera(
-            CameraUpdate.newLatLng(LatLng(v.lat, v.lon)),
-            duration: const Duration(milliseconds: 600),
-          );
-        }
-      }
+      await map.animateCamera(
+        CameraUpdate.newLatLng(LatLng(v.lat, v.lon)),
+        duration: const Duration(milliseconds: 600),
+      );
     } catch (e) {
-      debugPrint('Tap query failed: $e');
+      debugPrint('Camera move failed: $e');
     }
   }
 
@@ -639,7 +643,11 @@ class _LiveMapScreenState extends State<LiveMapScreen>
               tilt: 50,
               bearing: -12,
             ),
-            onMapCreated: (c) => _map = c,
+            onMapCreated: (c) {
+              _map = c;
+              // Taps on the train layers come here, not to onMapClick.
+              c.onFeatureTapped.add(_onFeatureTapped);
+            },
             onStyleLoadedCallback: _onStyleLoaded,
             onMapClick: _onMapClick,
             onCameraMoveStarted: (reason) {
