@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -61,22 +60,17 @@ class _LiveMapScreenState extends State<LiveMapScreen>
   String? _lineFilter;
   DateTime _lastFollowMove = DateTime.fromMillisecondsSinceEpoch(0);
   String? _styleFor; // which style string the layers were added to
-  final Set<String> _trainIcons = {}; // train images added to the style
-  int _flowStep = 0;
-  bool _flowBusy = false;
-  final _search = TextEditingController();
-  final _searchFocus = FocusNode();
-  String _query = '';
 
   @override
   void initState() {
     super.initState();
     _selected = widget.focusTripId;
     _follow = widget.focusTripId != null;
-    _ticker = FrameTicker(this, (_) {
-      _pushTrains();
-      _stepFlow();
-    }, every: const Duration(milliseconds: 120));
+    _ticker = FrameTicker(
+      this,
+      (_) => _pushTrains(),
+      every: const Duration(milliseconds: 120),
+    );
     _live.addListener(_onLiveChanged);
     _syncActive();
   }
@@ -101,8 +95,6 @@ class _LiveMapScreenState extends State<LiveMapScreen>
   void dispose() {
     _ticker?.dispose();
     _map?.onFeatureTapped.remove(_onFeatureTapped);
-    _search.dispose();
-    _searchFocus.dispose();
     _live.removeListener(_onLiveChanged);
     if (_acquired) _live.release();
     super.dispose();
@@ -126,39 +118,10 @@ class _LiveMapScreenState extends State<LiveMapScreen>
     final below = dark ? _labelsDark : _labelsLight;
     _styleFor = dark ? _styleDark : _styleLight;
 
-    _trainIcons.clear();
     try {
-      // Rounded cards that MapLibre stretches behind labels.
-      await map.addImage(
-        'ns-card-dark',
-        await _cardPng(
-          fill: const Color(0xE00D1322),
-          stroke: const Color(0xFF2B3654),
-        ),
-        false,
-        3,
-      );
-      await map.addImage(
-        'ns-card-light',
-        await _cardPng(
-          fill: const Color(0xF2FFFFFF),
-          stroke: const Color(0xFFCFD6E3),
-        ),
-        false,
-        3,
-      );
-      await map.addImage(
-        'ns-card-train',
-        await _cardPng(
-          fill: const Color(0xFFF2F4F8),
-          stroke: const Color(0xFFF2F4F8),
-          radius: 14,
-        ),
-        false,
-        3,
-      );
+      await map.addImage('ns-arrow', await _arrowPng(), true, 2);
     } catch (e) {
-      debugPrint('Card images failed: $e');
+      debugPrint('Arrow image failed: $e');
     }
 
     // 3D buildings from the OpenMapTiles building layer that OpenFreeMap
@@ -200,41 +163,33 @@ class _LiveMapScreenState extends State<LiveMapScreen>
     }
 
     await map.addGeoJsonSource('ns-trains', _emptyFc);
-    // A soft ring under every train; the selected one pulses in mint.
     await map.addCircleLayer(
       'ns-trains',
       'ns-train-halo',
       CircleLayerProperties(
-        circleColor: [
-          'case',
-          ['get', 'selected'],
-          LineColors.toHex(ns.live),
-          ['get', 'color'],
-        ],
+        circleColor: ['get', 'color'],
         circleOpacity: [
           'case',
           ['get', 'dim'],
           0.0,
-          ['get', 'selected'],
-          ['get', 'pulseO'],
-          0.22,
+          0.28,
         ],
         circleRadius: [
           'case',
           ['get', 'selected'],
-          ['get', 'pulseR'],
-          11,
+          20,
+          12,
         ],
         circlePitchAlignment: 'map',
       ),
       enableInteraction: false,
     );
-    // The train itself, drawn in its line's colour and turned to its heading.
     await map.addSymbolLayer(
       'ns-trains',
-      'ns-train-icon',
+      'ns-train-arrow',
       SymbolLayerProperties(
-        iconImage: ['get', 'icon'],
+        iconImage: 'ns-arrow',
+        iconColor: ['get', 'color'],
         iconRotate: ['get', 'bearing'],
         iconRotationAlignment: 'map',
         iconPitchAlignment: 'map',
@@ -243,8 +198,8 @@ class _LiveMapScreenState extends State<LiveMapScreen>
         iconSize: [
           'case',
           ['get', 'selected'],
-          1.35,
-          1.0,
+          1.2,
+          0.9,
         ],
         iconOpacity: [
           'case',
@@ -253,16 +208,56 @@ class _LiveMapScreenState extends State<LiveMapScreen>
           1.0,
         ],
       ),
+      filter: [
+        '==',
+        ['get', 'hasBearing'],
+        true,
+      ],
+      enableInteraction: false,
     );
-    // Train numbers on the others, once zoomed in.
+    await map.addCircleLayer(
+      'ns-trains',
+      'ns-train-dot',
+      CircleLayerProperties(
+        circleColor: ['get', 'color'],
+        circleRadius: [
+          'case',
+          ['get', 'selected'],
+          9,
+          6.5,
+        ],
+        circleStrokeColor: ns.text == NsColors.dark.text
+            ? '#0A0F1C'
+            : '#FFFFFF',
+        circleStrokeWidth: 2.5,
+        circleOpacity: [
+          'case',
+          ['get', 'dim'],
+          0.25,
+          1.0,
+        ],
+        circleStrokeOpacity: [
+          'case',
+          ['get', 'dim'],
+          0.25,
+          1.0,
+        ],
+        circlePitchAlignment: 'map',
+      ),
+    );
     await map.addSymbolLayer(
       'ns-trains',
       'ns-train-label',
       SymbolLayerProperties(
         textField: ['get', 'label'],
         textFont: ['Noto Sans Bold'],
-        textSize: 11,
-        textOffset: [0, -1.9],
+        textSize: [
+          'case',
+          ['get', 'selected'],
+          13,
+          11,
+        ],
+        textOffset: [0, -1.7],
         textColor: dark ? '#F2F4F8' : '#0E1526',
         textHaloColor: dark ? '#0A0F1C' : '#FFFFFF',
         textHaloWidth: 1.6,
@@ -274,32 +269,7 @@ class _LiveMapScreenState extends State<LiveMapScreen>
         ],
         textAllowOverlap: false,
       ),
-      minzoom: 11.5,
-      filter: [
-        '!',
-        ['get', 'selected'],
-      ],
-    );
-    // The floating card over the selected train: number and speed.
-    await map.addSymbolLayer(
-      'ns-trains',
-      'ns-train-card',
-      SymbolLayerProperties(
-        textField: ['get', 'card'],
-        textFont: ['Noto Sans Bold'],
-        textSize: 13,
-        textColor: '#0A0F1C',
-        textAnchor: 'bottom',
-        textOffset: [0, -2.2],
-        iconImage: 'ns-card-train',
-        iconTextFit: 'both',
-        iconTextFitPadding: [7, 12, 7, 12],
-        textAllowOverlap: true,
-        textIgnorePlacement: true,
-        iconAllowOverlap: true,
-        iconIgnorePlacement: true,
-      ),
-      filter: ['get', 'selected'],
+      minzoom: 10.5,
     );
 
     _styleReady = true;
@@ -373,32 +343,6 @@ class _LiveMapScreenState extends State<LiveMapScreen>
         belowLayerId: below,
         enableInteraction: false,
       );
-      // Small dashes that run along the lines.
-      await map.addLineLayer(
-        'ns-routes',
-        'ns-route-flow',
-        LineLayerProperties(
-          lineColor: '#FFFFFF',
-          lineWidth: [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            9,
-            1,
-            15,
-            2.5,
-          ],
-          lineOpacity: [
-            'case',
-            ['get', 'dim'],
-            0.0,
-            dark ? 0.55 : 0.8,
-          ],
-          lineDasharray: _flowDash(0),
-        ),
-        belowLayerId: below,
-        enableInteraction: false,
-      );
       await map.addCircleLayer(
         'ns-stations',
         'ns-station',
@@ -437,20 +381,12 @@ class _LiveMapScreenState extends State<LiveMapScreen>
         SymbolLayerProperties(
           textField: ['get', 'name'],
           textFont: ['Noto Sans Regular'],
-          textSize: 11.5,
-          textAnchor: 'bottom',
-          textOffset: [0, -1.1],
-          textColor: dark ? '#C9D0DD' : '#2A3346',
-          iconImage: dark ? 'ns-card-dark' : 'ns-card-light',
-          iconTextFit: 'both',
-          iconTextFitPadding: [4, 8, 4, 8],
+          textSize: 11,
+          textOffset: [0, 1.3],
+          textColor: dark ? '#9AA4B8' : '#586379',
+          textHaloColor: dark ? '#0A0F1C' : '#FFFFFF',
+          textHaloWidth: 1.4,
           textOpacity: [
-            'case',
-            ['get', 'dim'],
-            0.0,
-            1.0,
-          ],
-          iconOpacity: [
             'case',
             ['get', 'dim'],
             0.0,
@@ -544,20 +480,12 @@ class _LiveMapScreenState extends State<LiveMapScreen>
       final now = DateTime.now();
       final views = _live.viewsAt(now);
       final features = <Map<String, dynamic>>[];
-      final reduced = Motion.reduced(context);
-      final phase = (now.millisecondsSinceEpoch % 2000) / 2000;
       for (var i = 0; i < views.length; i++) {
         final v = views[i];
         if (v.lat == 0 && v.lon == 0) continue;
         final color = v.line != null
             ? _hex(v.line!.color)
             : LineColors.toHex(LineColors.fallback);
-        final icon = 'ns-train-${color.replaceAll('#', '').toLowerCase()}';
-        if (!_trainIcons.contains(icon)) {
-          _trainIcons.add(icon);
-          await map.addImage(icon, await _trainPng(_parseHex(color)), false, 3);
-        }
-        final speed = v.speedKmh;
         features.add({
           'type': 'Feature',
           // The trip id, so a tap on the train hands it straight back.
@@ -565,14 +493,6 @@ class _LiveMapScreenState extends State<LiveMapScreen>
           'properties': {
             'tripId': v.tripId,
             'label': v.trainNumber,
-            'card': speed == null
-                ? v.trainNumber
-                : speed < 3
-                ? '${v.trainNumber} · standing'
-                : '${v.trainNumber} · ${speed.round()} km/h',
-            'icon': icon,
-            'pulseR': reduced ? 18 : 12 + 20 * phase,
-            'pulseO': reduced ? 0.25 : 0.5 * (1 - phase),
             'color': color,
             'bearing': v.bearing ?? 0,
             'hasBearing': v.bearing != null,
@@ -630,8 +550,7 @@ class _LiveMapScreenState extends State<LiveMapScreen>
     String layerId,
     Annotation? annotation,
   ) {
-    const trainLayers = {'ns-train-icon', 'ns-train-label', 'ns-train-card'};
-    if (!trainLayers.contains(layerId)) return;
+    if (layerId != 'ns-train-dot' && layerId != 'ns-train-label') return;
     _selectTrain(id.isEmpty ? null : id);
   }
 
@@ -683,98 +602,6 @@ class _LiveMapScreenState extends State<LiveMapScreen>
     } catch (_) {}
   }
 
-  /// Dash pattern for one step of the moving dashes: a short dash that
-  /// moves one unit along a twelve-unit gap each step.
-  static List<double> _flowDash(int step) => [
-    0,
-    step.toDouble(),
-    1,
-    11.0 - step,
-  ];
-
-  Future<void> _stepFlow() async {
-    final map = _map;
-    if (map == null || !_staticAdded || _flowBusy || !widget.active) return;
-    if (Motion.reduced(context)) return;
-    _flowBusy = true;
-    _flowStep = (_flowStep + 1) % 12;
-    try {
-      await map.setLayerProperties(
-        'ns-route-flow',
-        LineLayerProperties(lineDasharray: _flowDash(_flowStep)),
-      );
-    } catch (_) {
-    } finally {
-      _flowBusy = false;
-    }
-  }
-
-  // ---------------------------------------------------------------- search
-
-  List<_SearchHit> _hits(List<TrainView> views) {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return const [];
-    final hits = <_SearchHit>[];
-    for (final v in views) {
-      if (v.trainNumber.toLowerCase().contains(q)) {
-        final to = v.towards;
-        hits.add(
-          _SearchHit(
-            title: 'Train ${v.trainNumber}',
-            subtitle: to != null
-                ? 'To ${titleCase(to.name)}'
-                : (v.line != null ? routeLabel(v.line!.name) : 'Running now'),
-            tripId: v.tripId,
-            color: v.line != null ? Color(v.line!.color) : LineColors.fallback,
-          ),
-        );
-      }
-    }
-    final seen = <String>{};
-    for (final l in _live.lines) {
-      for (final st in l.shape.stations) {
-        final name = titleCase(st.name);
-        if (!name.toLowerCase().contains(q) || !seen.add(name)) continue;
-        hits.add(
-          _SearchHit(
-            title: name,
-            subtitle: routeLabel(l.name),
-            at: LatLng(st.lat, st.lon),
-            color: Color(l.color),
-          ),
-        );
-      }
-    }
-    return hits.take(6).toList();
-  }
-
-  Future<void> _openHit(_SearchHit hit) async {
-    _search.clear();
-    _searchFocus.unfocus();
-    setState(() => _query = '');
-    if (hit.tripId != null) {
-      await _selectTrain(hit.tripId);
-      return;
-    }
-    final map = _map;
-    final at = hit.at;
-    if (map == null || at == null) return;
-    setState(() => _follow = false);
-    try {
-      await map.animateCamera(
-        CameraUpdate.newCameraPosition(
-          CameraPosition(
-            target: at,
-            zoom: 15,
-            tilt: _is3d ? 55 : 0,
-            bearing: map.cameraPosition?.bearing ?? 0,
-          ),
-        ),
-        duration: const Duration(milliseconds: 900),
-      );
-    } catch (_) {}
-  }
-
   void _setFilter(String? key) {
     setState(() => _lineFilter = key);
     _refreshStatic();
@@ -794,26 +621,18 @@ class _LiveMapScreenState extends State<LiveMapScreen>
     }
     final now = DateTime.now();
     final views = _live.viewsAt(now);
-    final running = views.where((v) => !_dimLine(v.line)).length;
+    final moving = views.where((v) => !_dimLine(v.line)).length;
     final selected = _selected == null ? null : _live.viewOf(_selected!, now);
     final lineKeys = <String, int>{};
-    final lineCounts = <String, int>{};
     for (final l in _live.lines) {
       lineKeys.putIfAbsent(_lineKey(l), () => l.color);
     }
-    for (final v in views) {
-      if (v.line == null) continue;
-      final k = _lineKey(v.line!);
-      lineCounts[k] = (lineCounts[k] ?? 0) + 1;
-    }
-    final hits = _hits(views);
     final bottomInset = widget.standalone
-        ? MediaQuery.paddingOf(context).bottom + 12
-        : MediaQuery.paddingOf(context).bottom + 88;
+        ? MediaQuery.paddingOf(context).bottom + 16
+        : MediaQuery.paddingOf(context).bottom + 92;
 
     return Scaffold(
       backgroundColor: ns.ground,
-      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           MapLibreMap(
@@ -821,7 +640,7 @@ class _LiveMapScreenState extends State<LiveMapScreen>
             initialCameraPosition: const CameraPosition(
               target: _klSentral,
               zoom: 11.3,
-              tilt: 52,
+              tilt: 50,
               bearing: -12,
             ),
             onMapCreated: (c) {
@@ -842,36 +661,12 @@ class _LiveMapScreenState extends State<LiveMapScreen>
             tiltGesturesEnabled: true,
             rotateGesturesEnabled: true,
             minMaxZoomPreference: const MinMaxZoomPreference(6, 18),
-            attributionButtonPosition: AttributionButtonPosition.topRight,
-            attributionButtonMargins: const math.Point(12, 200),
+            attributionButtonPosition: AttributionButtonPosition.bottomLeft,
+            attributionButtonMargins: math.Point(12, bottomInset),
             foregroundLoadColor: ns.ground,
           ),
 
-          // Fade the top of the map so the controls read well.
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            height: 230,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const [0, 0.38, 1],
-                    colors: [
-                      ns.ground,
-                      ns.ground.withValues(alpha: 0.92),
-                      ns.ground.withValues(alpha: 0),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-
-          // Top: search, line filters, 2D/3D.
+          // Top bar: title, count, 2D/3D, filters.
           SafeArea(
             bottom: false,
             child: Padding(
@@ -890,41 +685,46 @@ class _LiveMapScreenState extends State<LiveMapScreen>
                         const SizedBox(width: 10),
                       ],
                       Expanded(
-                        child: _SearchField(
-                          controller: _search,
-                          focusNode: _searchFocus,
-                          onChanged: (v) => setState(() => _query = v),
-                          onClear: () {
-                            _search.clear();
-                            setState(() => _query = '');
-                          },
+                        child: _Glass(
+                          child: Row(
+                            children: [
+                              const LivePulse(size: 7),
+                              const SizedBox(width: 4),
+                              Expanded(
+                                child: Text(
+                                  _live.lastPollOk == null
+                                      ? 'Finding trains…'
+                                      : '$moving trains on the move',
+                                  style: AppTheme.body(
+                                    context,
+                                    weight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
+                      const SizedBox(width: 10),
+                      _DimensionToggle(is3d: _is3d, onTap: _toggle3d),
                     ],
                   ),
-                  if (_query.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: _SearchResults(hits: hits, onTap: _openHit),
-                    )
-                  else ...[
-                    const SizedBox(height: 10),
+                  const SizedBox(height: 10),
+                  if (lineKeys.length > 1)
                     SizedBox(
                       height: 38,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         children: [
                           NsChip(
-                            label: 'All · ${views.length}',
+                            label: 'All lines',
                             selected: _lineFilter == null,
                             onTap: () => _setFilter(null),
                           ),
                           for (final e in lineKeys.entries) ...[
                             const SizedBox(width: 8),
                             NsChip(
-                              label: lineCounts[e.key] == null
-                                  ? e.key
-                                  : '${e.key} · ${lineCounts[e.key]}',
+                              label: e.key,
                               dot: Color(e.value),
                               selected: _lineFilter == e.key,
                               onTap: () => _setFilter(
@@ -935,12 +735,6 @@ class _LiveMapScreenState extends State<LiveMapScreen>
                         ],
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: _DimensionToggle(is3d: _is3d, onTap: _toggle3d),
-                    ),
-                  ],
                   if (_live.error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
@@ -968,34 +762,48 @@ class _LiveMapScreenState extends State<LiveMapScreen>
             ),
           ),
 
-          // Bottom sheet: what's running, and the selected train.
+          // Selected train sheet.
           Positioned(
-            left: 12,
-            right: 12,
+            left: 16,
+            right: 16,
             bottom: bottomInset,
-            child: _MapSheet(
-              live: _live,
-              running: running,
-              view: selected,
-              following: _follow,
-              onFollow: () => setState(() {
-                _follow = !_follow;
-                _lastFollowMove = DateTime.fromMillisecondsSinceEpoch(0);
-                _focusedOnce = true;
-              }),
-              onClose: () => setState(() {
-                _selected = null;
-                _follow = false;
-              }),
-              onTrack: selected == null
-                  ? null
-                  : () => Navigator.pushNamed(
-                      context,
-                      '/trip_tracker',
-                      arguments: {
-                        'tripId': selected.tripId,
-                        'gtfsRouteId': selected.vehicle.routeId,
-                      },
+            child: AnimatedSwitcher(
+              duration: Motion.of(context, Motion.normal),
+              transitionBuilder: (c, a) => FadeTransition(
+                opacity: a,
+                child: SlideTransition(
+                  position: Tween(
+                    begin: const Offset(0, 0.25),
+                    end: Offset.zero,
+                  ).animate(CurvedAnimation(parent: a, curve: Motion.curve)),
+                  child: c,
+                ),
+              ),
+              child: selected == null
+                  ? const SizedBox.shrink(key: ValueKey('none'))
+                  : _TrainSheet(
+                      key: ValueKey(selected.tripId),
+                      view: selected,
+                      following: _follow,
+                      onFollow: () => setState(() {
+                        _follow = !_follow;
+                        _lastFollowMove = DateTime.fromMillisecondsSinceEpoch(
+                          0,
+                        );
+                        _focusedOnce = true;
+                      }),
+                      onClose: () => setState(() {
+                        _selected = null;
+                        _follow = false;
+                      }),
+                      onTrack: () => Navigator.pushNamed(
+                        context,
+                        '/trip_tracker',
+                        arguments: {
+                          'tripId': selected.tripId,
+                          'gtfsRouteId': selected.vehicle.routeId,
+                        },
+                      ),
                     ),
             ),
           ),
@@ -1005,235 +813,25 @@ class _LiveMapScreenState extends State<LiveMapScreen>
   }
 }
 
-// ------------------------------------------------------------------ images
-
-Future<Uint8List> _png(int w, int h, void Function(Canvas c) draw) async {
+/// White chevron used as the train's direction arrow. It is drawn above the
+/// centre so that, rotated with the train, it points ahead of the dot.
+Future<Uint8List> _arrowPng() async {
+  const size = 64.0;
   final rec = ui.PictureRecorder();
-  draw(Canvas(rec));
-  final img = await rec.endRecording().toImage(w, h);
+  final canvas = Canvas(rec);
+  final paint = Paint()
+    ..color = Colors.white
+    ..isAntiAlias = true;
+  final path = Path()
+    ..moveTo(size / 2, 2)
+    ..lineTo(size / 2 + 11, 18)
+    ..lineTo(size / 2, 13)
+    ..lineTo(size / 2 - 11, 18)
+    ..close();
+  canvas.drawPath(path, paint);
+  final img = await rec.endRecording().toImage(size.toInt(), size.toInt());
   final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
   return bytes!.buffer.asUint8List();
-}
-
-/// A rounded card, drawn at 3x, that MapLibre stretches behind a label.
-Future<Uint8List> _cardPng({
-  required Color fill,
-  required Color stroke,
-  double radius = 10,
-}) {
-  const scale = 3.0;
-  const w = 120.0, h = 34.0;
-  return _png((w * scale).toInt(), (h * scale).toInt(), (c) {
-    c.scale(scale);
-    final r = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(0.75, 0.75, w - 1.5, h - 1.5),
-      Radius.circular(radius),
-    );
-    c.drawRRect(r, Paint()..color = fill);
-    c.drawRRect(
-      r,
-      Paint()
-        ..color = stroke
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
-  });
-}
-
-/// A small train seen from above, nose up, with a stripe in its line colour.
-/// MapLibre turns it to the train's heading.
-Future<Uint8List> _trainPng(Color line) {
-  const scale = 3.0;
-  const w = 14.0, h = 32.0;
-  return _png((w * scale).toInt(), (h * scale).toInt(), (c) {
-    c.scale(scale);
-    final body = RRect.fromRectAndRadius(
-      const Rect.fromLTWH(1, 1, w - 2, h - 2),
-      const Radius.circular(6),
-    );
-    c.drawRRect(body, Paint()..color = const Color(0xFFEEF3FF));
-    c.drawRRect(
-      body,
-      Paint()
-        ..color = const Color(0x990A0F1C)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1,
-    );
-    c.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(w / 2 - 2.2, 8, 4.4, h - 12),
-        const Radius.circular(2.2),
-      ),
-      Paint()..color = line,
-    );
-    c.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(3, 2.5, w - 6, 4.5),
-        const Radius.circular(2.2),
-      ),
-      Paint()..color = const Color(0xFFFFE2A8),
-    );
-  });
-}
-
-Color _parseHex(String hex) {
-  final v = int.tryParse(hex.replaceAll('#', ''), radix: 16) ?? 0x4C8DFF;
-  return Color(0xFF000000 | v);
-}
-
-// ------------------------------------------------------------------ widgets
-
-class _SearchHit {
-  final String title;
-  final String subtitle;
-  final String? tripId;
-  final LatLng? at;
-  final Color color;
-  const _SearchHit({
-    required this.title,
-    required this.subtitle,
-    required this.color,
-    this.tripId,
-    this.at,
-  });
-}
-
-class _SearchField extends StatelessWidget {
-  final TextEditingController controller;
-  final FocusNode focusNode;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onClear;
-  const _SearchField({
-    required this.controller,
-    required this.focusNode,
-    required this.onChanged,
-    required this.onClear,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final ns = context.ns;
-    return Container(
-      height: 50,
-      padding: const EdgeInsets.only(left: 16, right: 4),
-      decoration: BoxDecoration(
-        color: ns.surface.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: ns.borderStrong),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.search_rounded, size: 20, color: ns.muted),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              focusNode: focusNode,
-              onChanged: onChanged,
-              textInputAction: TextInputAction.search,
-              style: AppTheme.body(context, size: 15, weight: FontWeight.w500),
-              cursorColor: ns.signal,
-              decoration: InputDecoration(
-                isCollapsed: true,
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                hintText: 'Find a train or station',
-                hintStyle: AppTheme.body(context, size: 15, color: ns.muted),
-              ),
-            ),
-          ),
-          if (controller.text.isNotEmpty)
-            IconButton(
-              tooltip: 'Clear',
-              onPressed: onClear,
-              icon: Icon(Icons.close_rounded, size: 20, color: ns.muted),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SearchResults extends StatelessWidget {
-  final List<_SearchHit> hits;
-  final ValueChanged<_SearchHit> onTap;
-  const _SearchResults({required this.hits, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final ns = context.ns;
-    return Container(
-      decoration: BoxDecoration(
-        color: ns.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: ns.borderStrong),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: hits.isEmpty
-          ? Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text(
-                'No running train or station matches that.',
-                style: AppTheme.body(context, size: 14, color: ns.muted),
-              ),
-            )
-          : Column(
-              children: [
-                for (var i = 0; i < hits.length; i++) ...[
-                  if (i > 0) Divider(height: 1, color: ns.surface2),
-                  Pressable(
-                    onTap: () => onTap(hits[i]),
-                    semanticLabel: '${hits[i].title}, ${hits[i].subtitle}',
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            hits[i].tripId != null
-                                ? Icons.train_rounded
-                                : Icons.place_rounded,
-                            size: 20,
-                            color: hits[i].color,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  hits[i].title,
-                                  style: AppTheme.body(
-                                    context,
-                                    weight: FontWeight.w600,
-                                  ),
-                                ),
-                                Text(
-                                  hits[i].subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTheme.body(
-                                    context,
-                                    size: 12,
-                                    color: ns.muted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-    );
-  }
 }
 
 class _Glass extends StatelessWidget {
@@ -1278,12 +876,12 @@ class _RoundButton extends StatelessWidget {
       onTap: onTap,
       semanticLabel: label,
       child: Container(
-        width: 50,
-        height: 50,
+        width: 46,
+        height: 46,
         decoration: BoxDecoration(
           color: ns.surface.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: ns.borderStrong),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: ns.border),
         ),
         child: Icon(icon, color: ns.text),
       ),
@@ -1301,8 +899,8 @@ class _DimensionToggle extends StatelessWidget {
     final ns = context.ns;
     Widget seg(String t, bool on) => AnimatedContainer(
       duration: Motion.of(context, Motion.fast),
-      width: 44,
-      height: 36,
+      width: 40,
+      height: 34,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: on ? ns.signal : Colors.transparent,
@@ -1312,7 +910,7 @@ class _DimensionToggle extends StatelessWidget {
         t,
         style: AppTheme.display(
           context,
-          size: 13,
+          size: 14,
           color: on ? ns.onSignal : ns.muted,
         ),
       ),
@@ -1321,40 +919,27 @@ class _DimensionToggle extends StatelessWidget {
       onTap: onTap,
       semanticLabel: is3d ? 'Switch to flat map' : 'Switch to 3D map',
       child: Container(
-        padding: const EdgeInsets.all(3),
+        padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           color: ns.surface.withValues(alpha: 0.92),
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(color: ns.borderStrong),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: ns.border),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            seg('2D', !is3d),
-            const SizedBox(width: 2),
-            seg('3D', is3d),
-          ],
-        ),
+        child: Row(children: [seg('2D', !is3d), seg('3D', is3d)]),
       ),
     );
   }
 }
 
-/// The sheet at the bottom of the map. It always says how many trains are
-/// running and how fresh the data is; with a train picked it shows where
-/// that train is going and lets you follow it.
-class _MapSheet extends StatefulWidget {
-  final LiveTrains live;
-  final int running;
-  final TrainView? view;
+class _TrainSheet extends StatelessWidget {
+  final TrainView view;
   final bool following;
   final VoidCallback onFollow;
   final VoidCallback onClose;
-  final VoidCallback? onTrack;
+  final VoidCallback onTrack;
 
-  const _MapSheet({
-    required this.live,
-    required this.running,
+  const _TrainSheet({
+    super.key,
     required this.view,
     required this.following,
     required this.onFollow,
@@ -1363,231 +948,115 @@ class _MapSheet extends StatefulWidget {
   });
 
   @override
-  State<_MapSheet> createState() => _MapSheetState();
-}
-
-class _MapSheetState extends State<_MapSheet> {
-  Timer? _tick;
-
-  @override
-  void initState() {
-    super.initState();
-    // Keeps "Updated … ago" current between polls.
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _tick?.cancel();
-    super.dispose();
-  }
-
-  String _updated() {
-    final t = widget.live.lastFeedTime ?? widget.live.lastPollOk;
-    if (t == null) return 'Connecting…';
-    final s = DateTime.now().difference(t).inSeconds;
-    if (s < 0 || s < 5) return 'Updated just now';
-    if (s < 60) return 'Updated $s s ago';
-    final m = s ~/ 60;
-    return 'Updated $m min ago';
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final ns = context.ns;
-    final view = widget.view;
-    final status = widget.live.lastPollOk == null
-        ? 'Finding trains…'
-        : widget.running == 1
-        ? '1 train running'
-        : '${widget.running} trains running';
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, 10, 18, 16),
-      decoration: BoxDecoration(
-        color: ns.surface,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(color: ns.borderStrong),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: context.isDark ? 0.5 : 0.12),
-            blurRadius: 40,
-            offset: const Offset(0, -6),
-          ),
-        ],
-      ),
-      child: AnimatedSize(
-        duration: Motion.of(context, Motion.normal),
-        curve: Motion.curve,
-        alignment: Alignment.bottomCenter,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: ns.borderStrong,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                const LivePulse(size: 6),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    status,
-                    style: AppTheme.body(context, size: 13, color: ns.muted),
-                  ),
-                ),
-                Text(
-                  _updated(),
-                  style: AppTheme.body(context, size: 13, color: ns.muted),
-                ),
-              ],
-            ),
-            if (view == null) ...[
-              const SizedBox(height: 10),
-              Text(
-                'Tap a train to see where it’s heading.',
-                style: AppTheme.body(
-                  context,
-                  size: 15,
-                  weight: FontWeight.w600,
-                ),
-              ),
-            ] else
-              _selectedBody(context, view),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _selectedBody(BuildContext context, TrainView view) {
     final ns = context.ns;
     final line = view.line;
     final color = line != null ? Color(line.color) : LineColors.fallback;
     final stops = view.stops;
     final speed = view.speedKmh;
-    final eta = view.minutesToNext;
     final where = stops.at != null
         ? 'At ${titleCase(stops.at!.name)}'
         : stops.next != null
         ? 'Next: ${titleCase(stops.next!.name)}'
-              '${eta != null ? ' in about $eta min' : ''}'
         : 'Between stations';
-    final to = view.towards;
 
-    return Column(
-      key: ValueKey(view.tripId),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Container(
-              width: 52,
-              height: 48,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(16),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
+      decoration: BoxDecoration(
+        color: ns.surface,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(color: ns.border),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: context.isDark ? 0.45 : 0.12),
+            blurRadius: 30,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              LineDot(color: color),
+              const SizedBox(width: 10),
+              Text(
+                'Train ${view.trainNumber}',
+                style: AppTheme.display(context, size: 20),
               ),
-              child: FittedBox(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Text(
-                    view.trainNumber,
-                    style: AppTheme.display(
-                      context,
-                      size: 14,
-                      color: Color.lerp(color, Colors.white, 0.35),
-                      weight: FontWeight.w700,
-                    ),
-                  ),
-                ),
+              const SizedBox(width: 10),
+              const LiveBadge(),
+              const Spacer(),
+              IconButton(
+                tooltip: 'Close',
+                onPressed: onClose,
+                icon: Icon(Icons.close_rounded, color: ns.muted),
               ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    to != null
-                        ? 'To ${titleCase(to.name)}'
-                        : 'Train ${view.trainNumber}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.display(context, size: 18),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    where,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTheme.body(context, size: 14, color: ns.muted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
+            ],
+          ),
+          if (line != null)
             Text(
-              speed == null
-                  ? ''
-                  : speed < 3
-                  ? 'Standing'
-                  : '${speed.round()} km/h',
+              routeLabel(line.name),
               style: AppTheme.body(context, size: 13, color: ns.muted),
             ),
-            IconButton(
-              tooltip: 'Close',
-              visualDensity: VisualDensity.compact,
-              onPressed: widget.onClose,
-              icon: Icon(Icons.close_rounded, size: 20, color: ns.muted),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: SignalButton(
-                label: widget.following
-                    ? 'Following this train'
-                    : 'Follow this train',
-                icon: widget.following
-                    ? Icons.my_location_rounded
-                    : Icons.near_me_rounded,
-                onPressed: widget.onFollow,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Pressable(
-              onTap: widget.onTrack,
-              semanticLabel: 'See this train’s stops',
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: ns.surface2,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: ns.borderStrong),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Icon(Icons.place_rounded, size: 16, color: ns.signal),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  where,
+                  style: AppTheme.body(context, weight: FontWeight.w700),
                 ),
-                child: Icon(Icons.format_list_bulleted_rounded, color: ns.text),
               ),
-            ),
-          ],
-        ),
-      ],
+              if (speed != null)
+                Text(
+                  speed < 3 ? 'Standing' : '${speed.round()} km/h',
+                  style: AppTheme.display(context, size: 15, color: ns.muted),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: SignalButton(
+                  label: 'Track this train',
+                  icon: Icons.near_me_rounded,
+                  onPressed: onTrack,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Pressable(
+                onTap: onFollow,
+                semanticLabel: following ? 'Stop following' : 'Follow on map',
+                child: AnimatedContainer(
+                  duration: Motion.of(context, Motion.fast),
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: following
+                        ? ns.live.withValues(alpha: 0.16)
+                        : ns.surface2,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: following ? ns.live : ns.borderStrong,
+                    ),
+                  ),
+                  child: Icon(
+                    following
+                        ? Icons.my_location_rounded
+                        : Icons.location_searching_rounded,
+                    color: following ? ns.live : ns.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
